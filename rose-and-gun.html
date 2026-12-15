@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rose of Words</title>
+<style>
+  :root { color-scheme: dark; --ink:#f8e9ed; --muted:#bdaab2; --rose:#f08aa6; }
+  * { box-sizing:border-box }
+  html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#100b12; font-family:Georgia,"Times New Roman",serif; }
+  body { color:var(--ink); }
+  #scene { position:fixed; inset:0; display:block; width:100%; height:100%; }
+  .vignette { position:fixed; inset:0; pointer-events:none; background:radial-gradient(ellipse at 50% 43%,transparent 25%,rgba(10,5,12,.35) 72%,rgba(8,4,10,.8) 100%); }
+  header { position:fixed; top:26px; left:30px; right:30px; display:flex; align-items:flex-start; justify-content:space-between; pointer-events:none; }
+  .brand { pointer-events:auto; }
+  .eyebrow { font:10px/1.4 Arial,sans-serif; letter-spacing:.34em; text-transform:uppercase; color:#c49aa9; }
+  h1 { margin:7px 0 0; font-size:clamp(23px,3vw,36px); font-weight:400; letter-spacing:.02em; }
+  .counter { text-align:right; font:11px/1.7 Arial,sans-serif; letter-spacing:.15em; text-transform:uppercase; color:#c9b5bd; }
+  .counter strong { display:block; color:#f5dce5; font:24px Georgia,serif; letter-spacing:0; }
+  .panel { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:13px; width:min(92vw,650px); }
+  .controls { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:9px; }
+  button { border:1px solid rgba(240,190,207,.32); background:rgba(31,17,28,.62); color:#f5dce5; border-radius:99px; padding:10px 17px; font:10px Arial,sans-serif; letter-spacing:.16em; text-transform:uppercase; cursor:pointer; backdrop-filter:blur(10px); transition:.2s ease; }
+  button:hover { background:rgba(116,48,76,.55); border-color:rgba(255,194,214,.75); transform:translateY(-1px); }
+  button.primary { background:rgba(151,58,91,.45); border-color:rgba(247,157,187,.65); }
+  .writebox { display:flex; width:min(100%,420px); gap:7px; }
+  input { min-width:0; flex:1; border:1px solid rgba(240,190,207,.24); outline:none; border-radius:99px; padding:11px 16px; color:#fff0f4; background:rgba(24,13,22,.65); font:13px Georgia,serif; text-align:center; backdrop-filter:blur(10px); }
+  input::placeholder { color:#a98d99; }
+  input:focus { border-color:#d77d9b; }
+  .hint { color:#bdaab2; font:10px Arial,sans-serif; letter-spacing:.13em; text-align:center; text-transform:uppercase; }
+  .status { position:fixed; bottom:9px; left:0; right:0; text-align:center; color:rgba(215,184,197,.5); font:9px Arial,sans-serif; letter-spacing:.16em; text-transform:uppercase; pointer-events:none; }
+  @media(max-width:600px) {
+    header { top:18px; left:18px; right:18px; }
+    .counter { font-size:9px; }
+    .counter strong { font-size:19px; }
+    .panel { bottom:24px; gap:10px; }
+    button { padding:9px 13px; font-size:9px; }
+    .hint { max-width:300px; line-height:1.6; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="vignette"></div>
+<header>
+  <div class="brand">
+    <div class="eyebrow">A little something in bloom</div>
+    <h1>Rose of Words</h1>
+  </div>
+  <div class="counter"><strong id="wordCount">0</strong>words in bloom</div>
+</header>
+<div class="panel">
+  <div class="controls">
+    <button class="primary" id="replay">Replay</button>
+    <button id="scatter">Scatter</button>
+    <button id="reset">Reset view</button>
+  </div>
+  <form class="writebox" id="wordForm">
+    <input id="wordInput" maxlength="36" placeholder="Add a word to the rose…" autocomplete="off">
+    <button type="submit">Add word</button>
+  </form>
+  <div class="hint">Drag to orbit · scroll or pinch to zoom · add your own words</div>
+</div>
+<div class="status" id="status">writing the words…</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const canvas = document.querySelector('#scene');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x100b12, 1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x100b12, 0.035);
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, .1, 100);
+let target = new THREE.Vector3(0, .25, 0);
+let radius = 10.5, theta = .12, phi = 1.28;
+let dragging=false, lastX=0, lastY=0, pointerDown=null;
+function updateCamera(){
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+scene.add(new THREE.AmbientLight(0xffd9e5, 1.5));
+const key = new THREE.PointLight(0xff9ab8, 2.2, 30); key.position.set(3,5,5); scene.add(key);
+const rim = new THREE.PointLight(0x9c6acb, 1.8, 25); rim.position.set(-5,2,-4); scene.add(rim);
+
+const roseGroup = new THREE.Group(); scene.add(roseGroup);
+const wordGroup = new THREE.Group(); roseGroup.add(wordGroup);
+const stemGroup = new THREE.Group(); roseGroup.add(stemGroup);
+const words = [];
+const palette = ['#f6c4d2','#e99ab2','#ffdce5','#d97f9d','#f1aec1','#f8d6df','#c96f91'];
+const phrases = [
+ 'love','you','forever','bloom','always','my heart','beloved','tender','dream','warmth',
+ 'petals','softly','together','darling','sweetheart','infinite','devotion','moonlight',
+ 'roses','gentle','beautiful','promise','honey','serenity','wonder','blossom','grace',
+ 'heartbeat','affection','starlight','kiss','cherish','endless','you & me','romance'
+];
+const rand=(a,b)=>a+Math.random()*(b-a);
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+
+function makeWordTexture(text, color, size=128){
+  const c=document.createElement('canvas'); c.width=512; c.height=128;
+  const ctx=c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.font=`italic ${size}px Georgia, serif`;
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.shadowColor=color; ctx.shadowBlur=12;
+  ctx.fillStyle=color; ctx.fillText(text,256,66,490);
+  const texture=new THREE.CanvasTexture(c); texture.colorSpace=THREE.SRGBColorSpace;
+  return texture;
+}
+
+function petalPoint(layer, index, total, t){
+  const angle=index/total*Math.PI*2 + layer*.42;
+  const outer=1.05 + layer*.31;
+  const petal=Math.pow(Math.max(0,Math.sin(t*Math.PI)),.72);
+  const radial=outer + petal*(.35 + .38*Math.cos(5*angle+layer*.8));
+  const a=angle + (t-.5)*.32;
+  return new THREE.Vector3(Math.cos(a)*radial, 1.1 + Math.sin(t*Math.PI)*.25 + layer*.035, Math.sin(a)*radial*.72);
+}
+
+function createRose(){
+  // A layered spiral of word-petals forms the flower head.
+  let index=0;
+  for(let layer=0;layer<7;layer++){
+    const count=layer<2?42:58;
+    for(let i=0;i<count;i++){
+      const t=rand(.08,.94);
+      const p=petalPoint(layer,i,count,t);
+      p.x += rand(-.16,.16); p.y += rand(-.12,.12); p.z += rand(-.13,.13);
+      addWord(p, pick(phrases), index++, rand(.12,.22), layer);
+    }
+  }
+  // Inner curled petals.
+  for(let i=0;i<70;i++){
+    const a=i*.39, r=.12+i*.009;
+    const p=new THREE.Vector3(Math.cos(a)*r,1.18+i*.002,Math.sin(a)*r*.8);
+    addWord(p,pick(phrases),index++,rand(.13,.2),7);
+  }
+  // Stem: a slim curved green line and two leaves.
+  const points=[];
+  for(let i=0;i<=30;i++){
+    const t=i/30;
+    points.push(new THREE.Vector3(.04*Math.sin(t*3),-3.1+t*4.15,.02*Math.cos(t*3)));
+  }
+  const stem=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),40,.035,8,false),new THREE.MeshStandardMaterial({color:0x527d58,roughness:.7}));
+  stemGroup.add(stem);
+  addLeaf(-.55,-1.55,-.12, -1.0);
+  addLeaf(.48,-.85,.05,.7);
+  // Small glow at the base.
+  const base=new THREE.Mesh(new THREE.SphereGeometry(.08,16,12),new THREE.MeshBasicMaterial({color:0x9c6b80}));
+  base.position.set(0,-3.1,0); stemGroup.add(base);
+}
+function addLeaf(x,y,z,rot){
+  const shape=new THREE.Shape();
+  shape.moveTo(0,0); shape.quadraticCurveTo(.55,.55,1.05,.05); shape.quadraticCurveTo(.48,-.35,0,0);
+  const geo=new THREE.ShapeGeometry(shape,16);
+  const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x527c5a,side:THREE.DoubleSide,roughness:.8}));
+  mesh.position.set(x,y,z); mesh.rotation.set(.15,rot,.35); mesh.scale.set(.75,.75,.75); stemGroup.add(mesh);
+  const vein=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,.008),new THREE.Vector3(.5,.08,.008),new THREE.Vector3(1.02,.05,.008)]);
+  stemGroup.add(new THREE.Line(vein,new THREE.LineBasicMaterial({color:0x9db58b,transparent:true,opacity:.65})));
+  stemGroup.children[stemGroup.children.length-1].position.set(x,y,z);
+}
+
+function addWord(position, text, id, scale, layer=0){
+  const color=pick(palette);
+  const material=new THREE.SpriteMaterial({map:makeWordTexture(text,color),transparent:true,depthWrite:false,opacity:0});
+  const sprite=new THREE.Sprite(material);
+  sprite.position.copy(position);
+  const width=Math.max(.48,Math.min(1.5,text.length*.105))*scale*5.2;
+  sprite.scale.set(width,.28*scale*5.2,1);
+  sprite.userData={home:position.clone(), scatter:new THREE.Vector3(rand(-5,5),rand(-3.5,4),rand(-5,5)), phase:rand(0,Math.PI*2), delay:Math.random()*1.7, layer};
+  wordGroup.add(sprite); words.push(sprite);
+}
+
+createRose();
+document.querySelector('#wordCount').textContent=words.length;
+let mode='bloom', start=performance.now();
+function setMode(next){mode=next;start=performance.now();document.querySelector('#status').textContent=next==='scatter'?'words drifting apart':'writing the words…';}
+document.querySelector('#replay').addEventListener('click',()=>setMode('bloom'));
+document.querySelector('#scatter').addEventListener('click',()=>setMode('scatter'));
+document.querySelector('#reset').addEventListener('click',()=>{theta=.12;phi=1.28;radius=10.5;target.set(0,.25,0);updateCamera();});
+document.querySelector('#wordForm').addEventListener('submit',e=>{
+  e.preventDefault(); const input=document.querySelector('#wordInput');
+  const value=input.value.trim(); if(!value)return;
+  const a=rand(0,Math.PI*2), r=rand(.3,1.9);
+  const p=new THREE.Vector3(Math.cos(a)*r,rand(.8,1.6),Math.sin(a)*r*.72);
+  addWord(p,value,words.length,rand(.13,.2),3);
+  document.querySelector('#wordCount').textContent=words.length; input.value='';
+  setMode('bloom');
+});
+
+function pointerStart(e){dragging=true;lastX=e.clientX;lastY=e.clientY;pointerDown={x:e.clientX,y:e.clientY};canvas.setPointerCapture?.(e.pointerId);}
+function pointerMove(e){if(!dragging)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;theta-=dx*.006;phi=Math.max(.25,Math.min(Math.PI-.25,phi+dy*.006));updateCamera();}
+function pointerEnd(){dragging=false;}
+canvas.addEventListener('pointerdown',pointerStart);
+canvas.addEventListener('pointermove',pointerMove);
+canvas.addEventListener('pointerup',pointerEnd);
+canvas.addEventListener('pointercancel',pointerEnd);
+canvas.addEventListener('wheel',e=>{radius=Math.max(5,Math.min(18,radius+e.deltaY*.008));updateCamera();},{passive:true});
+let touchDistance=0;
+canvas.addEventListener('touchstart',e=>{if(e.touches.length===2)touchDistance=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);},{passive:true});
+canvas.addEventListener('touchmove',e=>{if(e.touches.length===2){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);radius=Math.max(5,Math.min(18,radius+(touchDistance-d)*.025));touchDistance=d;updateCamera();}},{passive:true});
+
+const clock=new THREE.Clock();
+function animate(now){
+  requestAnimationFrame(animate);
+  const elapsed=(now-start)/1000;
+  const progress=Math.min(1,elapsed/2.6);
+  const eased=1-Math.pow(1-progress,3);
+  for(const s of words){
+    const d=s.userData;
+    const delay=d.delay;
+    const local=Math.max(0,Math.min(1,(elapsed-delay*.35)/2.2));
+    const t=1-Math.pow(1-local,3);
+    if(mode==='bloom'){
+      s.position.lerpVectors(d.scatter,d.home,t);
+      s.material.opacity=Math.min(1,local*1.7);
+    } else {
+      s.position.lerpVectors(d.home,d.scatter,Math.min(1,elapsed/1.4));
+      s.material.opacity=Math.max(.08,1-elapsed/2.5);
+    }
+    s.position.y += Math.sin(now*.0007+d.phase)*.012;
+  }
+  if(mode==='scatter'&&elapsed>2.6) document.querySelector('#status').textContent='a thousand little pieces of love';
+  if(mode==='bloom'&&elapsed>2.8) document.querySelector('#status').textContent='a rose, written one word at a time';
+  if(!dragging){roseGroup.rotation.y=Math.sin(now*.00012)*.10;}
+  renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
